@@ -1,0 +1,29 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  application:
+    name: ms-barriodigital-bff
+
+app:
+  security:
+    # IDaaS. Entra ID (tenant externo): https://<tenant-id>.ciamlogin.com/<tenant-id>/v2.0
+    issuer-uri: ${JWT_ISSUER_URI}
+    jwk-set-uri: ${JWT_JWK_SET_URI:}
+    # Client id de la app (y api://<client-id>), separados por coma
+    audiences: ${JWT_AUDIENCES}
+    roles-claim: ${JWT_ROLES_CLAIM:roles}
+  services:
+    requests-url: ${REQUESTS_SERVICE_URL:http://localhost:8081}
+    catalog-url: ${CATALOG_SERVICE_URL:http://localhost:8082}
+    consumer-url: ${CONSUMER_SERVICE_URL:http://localhost:8085}
+  demo:
+    # true = el frontend elige el rol (header X-Demo-Role) sin IDaaS. Solo para pruebas locales.
+    enabled: ${DEMO_MODE:false}
+  cors:
+    # Orígenes del frontend, separados por coma (localhost para desarrollo + la URL de AWS Amplify)
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4200}
+
+logging:
+  level:
+    cl.duoc.barriodigital: INFO

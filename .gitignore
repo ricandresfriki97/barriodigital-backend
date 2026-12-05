@@ -1,0 +1,15 @@
+# secretos y entorno
+.env
+*.pem
+*.key
+wallet/
+
+# build / IDE
+target/
+*.class
+.idea/
+*.iml
+.vscode/
+.DS_Store
+*.log
+node_modules/

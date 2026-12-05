@@ -1,0 +1,42 @@
+server:
+  port: ${SERVER_PORT:8084}
+
+spring:
+  application:
+    name: ms-barriodigital-kafkaadmin
+
+app:
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092,localhost:39092,localhost:49092}
+    timeout-seconds: 15
+    max-partitions: 50
+    # Estos grupos no se pueden borrar desde la API (son los funcionales)
+    protected-groups:
+      - barriodigital-reportes
+      - barriodigital-auditoria
+    # Los 2 tópicos del caso (Caso 4 BarrioDigital): 3 particiones y factor de replicación 3.
+    # NO se pueden eliminar desde la API. Se crean/alinean al iniciar (y con POST /api/kafka/topics/functional/ensure).
+    functional-topics:
+      - name: ${KAFKA_TOPIC_EVENTOS:tramites-eventos}
+        partitions: 3
+        replication-factor: 3
+        retention-ms: 604800000        # 7 días: eventos de negocio (alimentan reportería)
+        cleanup-policy: delete
+        min-insync-replicas: 2
+      - name: ${KAFKA_TOPIC_AUDITORIA:tramites-auditoria}
+        partitions: 3
+        replication-factor: 3
+        retention-ms: 2592000000       # 30 días: la trazabilidad se conserva más tiempo
+        cleanup-policy: delete
+        min-insync-replicas: 2
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+logging:
+  level:
+    cl.duoc.barriodigital: INFO
+    org.apache.kafka: WARN

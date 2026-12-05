@@ -1,0 +1,33 @@
+server:
+  port: ${SERVER_PORT:8083}
+
+spring:
+  application:
+    name: ms-barriodigital-notify
+  rabbitmq:
+    addresses: ${RABBITMQ_ADDRESSES:localhost:5672}
+    username: ${RABBITMQ_USER:barrio}
+    password: ${RABBITMQ_PASSWORD}
+    listener:
+      simple:
+        acknowledge-mode: manual        # el consumidor hace basicAck / basicNack él mismo
+        prefetch: 1                     # de a un mensaje a la vez
+        default-requeue-rejected: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+notify:
+  retry:
+    max-attempts: 3        # intentos totales antes de mandar el mensaje a la DLQ
+    backoff-ms: 1500       # espera entre reintentos
+  # DATO DE PRUEBA PARA EL ERROR CONTROLADO (prueba 2 de la guía):
+  # si el destinatario del mensaje es exactamente este, el consumidor falla a propósito.
+  simulated-failure-recipient: error@barriodigital.test
+
+logging:
+  level:
+    cl.duoc.barriodigital: INFO

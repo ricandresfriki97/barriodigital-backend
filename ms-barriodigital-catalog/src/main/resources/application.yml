@@ -1,0 +1,26 @@
+server:
+  port: ${SERVER_PORT:8082}
+
+spring:
+  application:
+    name: ms-barriodigital-catalog
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/barriodigital}
+    username: ${DB_USER:barriodigital}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+    defer-datasource-initialization: true # para que data.sql corra después de crear las tablas
+    properties:
+      hibernate:
+        format_sql: true
+  sql:
+    init:
+      mode: always
+
+logging:
+  level:
+    cl.duoc.barriodigital: INFO

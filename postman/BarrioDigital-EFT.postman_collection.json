@@ -1,0 +1,1077 @@
+{
+  "info": {
+    "name": "BarrioDigital - Examen Final (EFT DSY1107)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Variables: apiUrl = URL de API Gateway; tokenAdmin/tokenFuncionario/tokenVecino = JWT de Cognito (deploy/aws/token.sh); host = DNS de la EC2."
+  },
+  "item": [
+    {
+      "name": "1. IDaaS + API Manager (JWT)",
+      "item": [
+        {
+          "name": "1.1 Sin token -> 401 (lo rechaza API Gateway)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{apiUrl}}/api/catalog",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "1.2 Token inválido -> 401",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer eyJhbGciOiJSUzI1NiJ9.invalido.firma"
+              }
+            ],
+            "url": "{{apiUrl}}/api/catalog",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "1.3 Token válido (admin) -> 200",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{apiUrl}}/api/catalog",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAdmin}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "1.4 Mi perfil y roles (admin)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{apiUrl}}/api/me",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAdmin}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "1.5 Vecino pide auditoría -> 403 (sin permiso)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{apiUrl}}/api/audit",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenVecino}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. RabbitMQ: colas, exchanges y DLQ (vía API Gateway)",
+      "item": [
+        {
+          "name": "2.1 Crear trámite -> publica en cmd.direct (email.send) y evt.topic (tramite.creado)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{apiUrl}}/api/requests",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tipoTramiteId\": 1,\n  \"descripcion\": \"Luminaria apagada en la plaza\",\n  \"direccion\": \"Av. Principal 123\",\n  \"emailNotificacion\": \"vecino@barriodigital.test\",\n  \"telefonoNotificacion\": \"+56911112222\"\n}"
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenVecino}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.2 Trámite con email de ERROR -> 3 reintentos -> q.cmd.email.dlq",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{apiUrl}}/api/requests",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tipoTramiteId\": 2,\n  \"descripcion\": \"Prueba de DLQ\",\n  \"direccion\": \"Calle Falsa 123\",\n  \"emailNotificacion\": \"error@barriodigital.test\"\n}"
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenVecino}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.3 Cambiar estado a ADMITIDO (funcionario) -> evento tramite.estado.admitido",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{apiUrl}}/api/requests/{{tramiteId}}/estado",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nuevoEstado\": \"ADMITIDO\"\n}"
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenFuncionario}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Administrador RabbitMQ (ms-barriodigital-rabbitadmin :8086)",
+      "item": [
+        {
+          "name": "3.1 Clúster: 2 nodos",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{rabbitAdminUrl}}/api/rabbitmq/cluster",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.2 Listar colas (3 colas + 3 DLQ)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{rabbitAdminUrl}}/api/rabbitmq/queues",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.3 Listar exchanges (direct, topic, dlx)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{rabbitAdminUrl}}/api/rabbitmq/exchanges",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.4 Listar bindings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{rabbitAdminUrl}}/api/rabbitmq/bindings",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.5 Crear exchange topic de prueba",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{rabbitAdminUrl}}/api/rabbitmq/exchanges",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"test.topic\",\n  \"type\": \"topic\"\n}"
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.6 Crear cola de prueba con su DLQ",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{rabbitAdminUrl}}/api/rabbitmq/queues",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"q.test.demo\",\n  \"type\": \"quorum\",\n  \"withDlq\": true\n}"
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.7 Crear binding test.topic --[demo.#]--> q.test.demo",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{rabbitAdminUrl}}/api/rabbitmq/bindings",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"exchange\": \"test.topic\",\n  \"queue\": \"q.test.demo\",\n  \"routingKey\": \"demo.#\"\n}"
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.8 Validación: tipo de exchange inválido -> 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{rabbitAdminUrl}}/api/rabbitmq/exchanges",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"test.malo\",\n  \"type\": \"otro\"\n}"
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.9 Cola repetida -> 409",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{rabbitAdminUrl}}/api/rabbitmq/queues",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"q.test.demo\",\n  \"type\": \"quorum\"\n}"
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 409', () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.10 Eliminar cola funcional -> 403 (protegida)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{rabbitAdminUrl}}/api/rabbitmq/queues/q.cmd.email",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.11 Eliminar binding de prueba -> 204",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{rabbitAdminUrl}}/api/rabbitmq/bindings?exchange=test.topic&queue=q.test.demo&routingKey=demo.%23",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.12 Eliminar cola de prueba -> 204",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{rabbitAdminUrl}}/api/rabbitmq/queues/q.test.demo",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.13 Eliminar su DLQ -> 204",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{rabbitAdminUrl}}/api/rabbitmq/queues/q.test.demo.dlq",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.14 Eliminar exchange de prueba -> 204",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{rabbitAdminUrl}}/api/rabbitmq/exchanges/test.topic",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Administrador Kafka (ms-barriodigital-kafkaadmin :8084) - tópicos",
+      "item": [
+        {
+          "name": "2.1 Cluster (3 brokers)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{adminUrl}}/api/kafka/cluster"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.2 Listar topicos",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{adminUrl}}/api/kafka/topics"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.3 Consultar tramites-eventos (particiones, lider, replicas, ISR)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{adminUrl}}/api/kafka/topics/tramites-eventos"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.4 Consultar tramites-auditoria",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{adminUrl}}/api/kafka/topics/tramites-auditoria"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.5 Offsets de tramites-eventos",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{adminUrl}}/api/kafka/topics/tramites-eventos/offsets"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.6 Configuracion de tramites-eventos (retention.ms, cleanup.policy)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{adminUrl}}/api/kafka/topics/tramites-eventos/configs"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.7 Crear topico TEMPORAL de prueba",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{adminUrl}}/api/kafka/topics",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"test.demo\",\n  \"partitions\": 3,\n  \"replicationFactor\": 3,\n  \"retentionMs\": 3600000,\n  \"cleanupPolicy\": \"delete\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.8 Modificar configuracion del temporal",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{adminUrl}}/api/kafka/topics/test.demo/configs",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"retentionMs\": 7200000,\n  \"cleanupPolicy\": \"compact,delete\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.9 Validacion: partitions=0 -> 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{adminUrl}}/api/kafka/topics",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"test.malo\",\n  \"partitions\": 0,\n  \"replicationFactor\": 3\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.10 Validacion: replicationFactor=5 (> brokers) -> 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{adminUrl}}/api/kafka/topics",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"test.malo2\",\n  \"partitions\": 3,\n  \"replicationFactor\": 5\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.11 Crear topico existente -> 409",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{adminUrl}}/api/kafka/topics",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"test.demo\",\n  \"partitions\": 3,\n  \"replicationFactor\": 3\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 409', () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.12 Eliminar topico FUNCIONAL -> 403 (protegido)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{adminUrl}}/api/kafka/topics/tramites-eventos"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.13 Eliminar topico temporal -> 204",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{adminUrl}}/api/kafka/topics/test.demo"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.14 Asegurar topicos funcionales (idempotente)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{adminUrl}}/api/kafka/topics/functional/ensure"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "5. Administrador Kafka - consumer groups y lag",
+      "item": [
+        {
+          "name": "3.1 Listar consumer groups",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{adminUrl}}/api/kafka/consumer-groups"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.2 Miembros y asignacion de barriodigital-reportes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{adminUrl}}/api/kafka/consumer-groups/barriodigital-reportes"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.3 Offsets y LAG de barriodigital-reportes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{adminUrl}}/api/kafka/consumer-groups/barriodigital-reportes/lag"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.4 Offsets y LAG de barriodigital-auditoria",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{adminUrl}}/api/kafka/consumer-groups/barriodigital-auditoria/lag"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.5 Eliminar group FUNCIONAL -> 403",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{adminUrl}}/api/kafka/consumer-groups/barriodigital-reportes"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "apiUrl",
+      "value": "https://XXXX.execute-api.us-east-1.amazonaws.com"
+    },
+    {
+      "key": "host",
+      "value": "localhost"
+    },
+    {
+      "key": "rabbitAdminUrl",
+      "value": "http://{{host}}:8086"
+    },
+    {
+      "key": "adminUrl",
+      "value": "http://{{host}}:8084"
+    },
+    {
+      "key": "tokenAdmin",
+      "value": ""
+    },
+    {
+      "key": "tokenFuncionario",
+      "value": ""
+    },
+    {
+      "key": "tokenVecino",
+      "value": ""
+    },
+    {
+      "key": "tramiteId",
+      "value": "1"
+    }
+  ]
+}

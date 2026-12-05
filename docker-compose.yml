@@ -1,0 +1,299 @@
+# BarrioDigital - Examen Final (EFT DSY1107)
+#   Kafka (3 ZooKeeper + 3 brokers + Kafka UI) + RabbitMQ (clúster de 2 nodos) + microservicios Spring Boot.
+#   Base de datos: PostgreSQL. En Azure: Azure Database for PostgreSQL (DB_URL en .env). En local: perfil "localdb".
+#
+#   Local (PC):  docker compose --profile localdb up -d --build
+#   Azure (VM):  docker compose up -d --build            (DB_URL apunta a Azure PostgreSQL)
+# Las contraseñas vienen de .env (ver .env.example). Nunca se suben a GitHub.
+name: barriodigital
+
+x-java: &java-env
+  JAVA_TOOL_OPTIONS: "-Xmx256m"
+
+# Conexión a la base de datos (Azure PostgreSQL en la nube / contenedor "postgres" en local)
+x-db: &db-env
+  DB_URL: ${DB_URL:-jdbc:postgresql://postgres:5432/barriodigital}
+  DB_USER: ${DB_USER:-barriodigital}
+  DB_PASSWORD: ${DB_PASSWORD:?Define DB_PASSWORD en .env}
+
+x-rabbit: &rabbit-client-env
+  RABBITMQ_ADDRESSES: rabbitmq1:5672,rabbitmq2:5672
+  RABBITMQ_USER: ${RABBITMQ_USER:-barrio}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Define RABBITMQ_PASSWORD en .env}
+
+services:
+  # ======================= ZooKeeper (3 nodos) =======================
+  zookeeper-1:
+    image: confluentinc/cp-zookeeper:7.6.1
+    hostname: zookeeper-1
+    restart: unless-stopped
+    environment: &zk-env
+      ZOOKEEPER_SERVER_ID: 1
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+      ZOOKEEPER_INIT_LIMIT: 10
+      ZOOKEEPER_SYNC_LIMIT: 5
+      ZOOKEEPER_SERVERS: zookeeper-1:2888:3888;zookeeper-2:2888:3888;zookeeper-3:2888:3888
+      KAFKA_HEAP_OPTS: "-Xms128m -Xmx256m"
+    ports: ["2181:2181"]
+
+  zookeeper-2:
+    image: confluentinc/cp-zookeeper:7.6.1
+    hostname: zookeeper-2
+    restart: unless-stopped
+    environment:
+      <<: *zk-env
+      ZOOKEEPER_SERVER_ID: 2
+    ports: ["2182:2181"]
+
+  zookeeper-3:
+    image: confluentinc/cp-zookeeper:7.6.1
+    hostname: zookeeper-3
+    restart: unless-stopped
+    environment:
+      <<: *zk-env
+      ZOOKEEPER_SERVER_ID: 3
+    ports: ["2183:2181"]
+
+  # ======================= Kafka (3 brokers) =======================
+  # INTERNAL (kafka-N:9092) = contenedores de esta red. EXTERNAL (localhost:N9092) = comandos desde el host de la VM.
+  kafka-1:
+    image: confluentinc/cp-kafka:7.6.1
+    hostname: kafka-1
+    restart: unless-stopped
+    depends_on: [zookeeper-1, zookeeper-2, zookeeper-3]
+    environment: &kafka-env
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper-1:2181,zookeeper-2:2181,zookeeper-3:2181
+      KAFKA_ZOOKEEPER_CONNECTION_TIMEOUT_MS: 30000
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:29092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-1:9092,EXTERNAL://localhost:29092
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"        # los tópicos se crean con la configuración correcta (kafka-init / kafkaadmin)
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+      KAFKA_MIN_INSYNC_REPLICAS: 2                    # con acks=all tolera la caída de 1 broker
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 3000
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx384m"
+    ports: ["29092:29092"]
+    healthcheck: &kafka-health
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 40s
+
+  kafka-2:
+    image: confluentinc/cp-kafka:7.6.1
+    hostname: kafka-2
+    restart: unless-stopped
+    depends_on: [zookeeper-1, zookeeper-2, zookeeper-3]
+    environment:
+      <<: *kafka-env
+      KAFKA_BROKER_ID: 2
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:39092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-2:9092,EXTERNAL://localhost:39092
+    ports: ["39092:39092"]
+    healthcheck: *kafka-health
+
+  kafka-3:
+    image: confluentinc/cp-kafka:7.6.1
+    hostname: kafka-3
+    restart: unless-stopped
+    depends_on: [zookeeper-1, zookeeper-2, zookeeper-3]
+    environment:
+      <<: *kafka-env
+      KAFKA_BROKER_ID: 3
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:49092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-3:9092,EXTERNAL://localhost:49092
+    ports: ["49092:49092"]
+    healthcheck: *kafka-health
+
+  # Crea los 2 tópicos del caso (3 particiones, RF 3, retención y cleanup.policy). Idempotente.
+  kafka-init:
+    image: confluentinc/cp-kafka:7.6.1
+    depends_on:
+      kafka-1: {condition: service_healthy}
+      kafka-2: {condition: service_healthy}
+      kafka-3: {condition: service_healthy}
+    entrypoint: ["/bin/bash", "-c", "tr -d '\\r' < /scripts/kafka-init.sh > /tmp/init.sh && bash /tmp/init.sh"]
+    environment:
+      TOPIC_EVENTOS: tramites-eventos
+      TOPIC_AUDITORIA: tramites-auditoria
+    volumes:
+      - ./kafka/kafka-init.sh:/scripts/kafka-init.sh:ro
+    restart: "no"
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:v0.7.2
+    restart: unless-stopped
+    depends_on:
+      kafka-1: {condition: service_healthy}
+    environment:
+      KAFKA_CLUSTERS_0_NAME: barriodigital
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka-1:9092,kafka-2:9092,kafka-3:9092
+      AUTH_TYPE: LOGIN_FORM
+      SPRING_SECURITY_USER_NAME: ${KAFKA_UI_USER:-admin}
+      SPRING_SECURITY_USER_PASSWORD: ${KAFKA_UI_PASSWORD:?Define KAFKA_UI_PASSWORD en .env}
+      JAVA_OPTS: "-Xmx384m"
+    ports: ["8080:8080"]
+
+  # ======================= RabbitMQ: clúster de 2 nodos =======================
+  rabbitmq1:
+    image: rabbitmq:3.13-management
+    hostname: rabbitmq1
+    restart: unless-stopped
+    environment: &rabbit-env
+      RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE:?Define RABBITMQ_ERLANG_COOKIE en .env}
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-barrio}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Define RABBITMQ_PASSWORD en .env}
+    ports: ["5672:5672", "15672:15672"]
+    volumes: [rabbitmq1-data:/var/lib/rabbitmq]
+    healthcheck: &rabbit-health
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+
+  rabbitmq2:
+    image: rabbitmq:3.13-management
+    hostname: rabbitmq2
+    restart: unless-stopped
+    environment: *rabbit-env
+    ports: ["5673:5672", "15673:15672"]
+    volumes: [rabbitmq2-data:/var/lib/rabbitmq]
+    healthcheck: *rabbit-health
+
+  # Une rabbitmq2 al clúster de rabbitmq1 (idempotente) y termina: "Exited (0)" es lo normal.
+  rabbitmq-cluster-init:
+    image: rabbitmq:3.13-management
+    depends_on:
+      rabbitmq1: {condition: service_healthy}
+      rabbitmq2: {condition: service_healthy}
+    environment:
+      RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE:?Define RABBITMQ_ERLANG_COOKIE en .env}
+    entrypoint: ["/bin/bash", "-c", "tr -d '\\r' < /scripts/cluster-init.sh > /tmp/init.sh && bash /tmp/init.sh"]
+    volumes:
+      - ./rabbitmq/cluster-init.sh:/scripts/cluster-init.sh:ro
+    restart: "no"
+
+  # ======================= PostgreSQL local (solo en el PC; en la nube se usa Azure PostgreSQL) =======================
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["localdb"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: barriodigital
+      POSTGRES_USER: ${DB_USER:-barriodigital}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Define DB_PASSWORD en .env}
+    ports: ["5432:5432"]
+    volumes: [pg-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d barriodigital"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # ======================= Microservicios =======================
+  ms-barriodigital-catalog:
+    build: ./ms-barriodigital-catalog
+    restart: unless-stopped
+    ports: ["8082:8082"]
+    environment:
+      <<: [*java-env, *db-env]
+      SERVER_PORT: "8082"
+    depends_on:
+      postgres: {condition: service_healthy, required: false}
+
+  # Microservicio principal de trámites: ÚNICO PRODUCTOR KAFKA y productor RabbitMQ
+  ms-barriodigital-requests:
+    build: ./ms-barriodigital-requests
+    restart: unless-stopped
+    ports: ["8081:8081"]
+    environment:
+      <<: [*java-env, *db-env, *rabbit-client-env]
+      SERVER_PORT: "8081"
+      KAFKA_BOOTSTRAP_SERVERS: kafka-1:9092,kafka-2:9092,kafka-3:9092
+    depends_on:
+      postgres: {condition: service_healthy, required: false}
+      rabbitmq-cluster-init: {condition: service_completed_successfully}
+      kafka-init: {condition: service_completed_successfully}
+
+  # Consumidor RabbitMQ: email, sms y eventos de trámite (ACK/NACK, reintentos, DLQ) + registro de la DLQ en el log
+  ms-barriodigital-notify:
+    build: ./ms-barriodigital-notify
+    restart: unless-stopped
+    ports: ["8083:8083"]
+    environment:
+      <<: [*java-env, *rabbit-client-env]
+      SERVER_PORT: "8083"
+    depends_on:
+      rabbitmq-cluster-init: {condition: service_completed_successfully}
+
+  # Administrador RabbitMQ: crear/eliminar colas, exchanges y bindings
+  ms-barriodigital-rabbitadmin:
+    build: ./ms-barriodigital-rabbitadmin
+    restart: unless-stopped
+    ports: ["8086:8086"]
+    environment:
+      <<: [*java-env, *rabbit-client-env]
+      SERVER_PORT: "8086"
+      RABBITMQ_MANAGEMENT_URL: http://rabbitmq1:15672
+    depends_on:
+      rabbitmq-cluster-init: {condition: service_completed_successfully}
+
+  # Administrador Kafka: REST para tópicos, configuraciones y consumer groups
+  ms-barriodigital-kafkaadmin:
+    build: ./ms-barriodigital-kafkaadmin
+    restart: unless-stopped
+    ports: ["8084:8084"]
+    environment:
+      <<: *java-env
+      SERVER_PORT: "8084"
+      KAFKA_BOOTSTRAP_SERVERS: kafka-1:9092,kafka-2:9092,kafka-3:9092
+    depends_on:
+      kafka-init: {condition: service_completed_successfully}
+
+  # Consumidor Kafka (EP3): sin puerto publicado en el host para poder escalar:
+  #   docker compose up -d --scale ms-barriodigital-consumer=2   (los grupos reparten las particiones)
+  ms-barriodigital-consumer:
+    build: ./ms-barriodigital-consumer
+    restart: unless-stopped
+    environment:
+      <<: [*java-env, *db-env]
+      SERVER_PORT: "8085"
+      KAFKA_BOOTSTRAP_SERVERS: kafka-1:9092,kafka-2:9092,kafka-3:9092
+    depends_on:
+      postgres: {condition: service_healthy, required: false}
+      kafka-init: {condition: service_completed_successfully}
+
+  ms-barriodigital-bff:
+    build: ./ms-barriodigital-bff
+    restart: unless-stopped
+    ports: ["8090:8080"]          # 8080 del host lo usa Kafka UI (como pide la guía)
+    environment:
+      <<: *java-env
+      SERVER_PORT: "8080"
+      JWT_ISSUER_URI: ${JWT_ISSUER_URI:?Define JWT_ISSUER_URI en .env (issuer del IDaaS)}
+      JWT_AUDIENCES: ${JWT_AUDIENCES:?Define JWT_AUDIENCES en .env (client id de la app)}
+      JWT_JWK_SET_URI: ${JWT_JWK_SET_URI:-}
+      JWT_ROLES_CLAIM: ${JWT_ROLES_CLAIM:-roles}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:4200}
+      DEMO_MODE: ${DEMO_MODE:-false}
+      REQUESTS_SERVICE_URL: http://ms-barriodigital-requests:8081
+      CATALOG_SERVICE_URL: http://ms-barriodigital-catalog:8082
+      CONSUMER_SERVICE_URL: http://ms-barriodigital-consumer:8085
+    depends_on:
+      - ms-barriodigital-requests
+      - ms-barriodigital-catalog
+      - ms-barriodigital-consumer
+
+volumes:
+  rabbitmq1-data:
+  rabbitmq2-data:
+  pg-data:

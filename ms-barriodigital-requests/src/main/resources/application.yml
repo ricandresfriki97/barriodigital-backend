@@ -1,0 +1,46 @@
+server:
+  port: ${SERVER_PORT:8081}
+
+spring:
+  application:
+    name: ms-barriodigital-requests
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/barriodigital}
+    username: ${DB_USER:barriodigital}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+  rabbitmq:                      # EP2 (se conserva)
+    addresses: ${RABBITMQ_ADDRESSES:localhost:5672}
+    username: ${RABBITMQ_USER:barrio}
+    password: ${RABBITMQ_PASSWORD}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+  kafka:                         # EP3: este microservicio es el ÚNICO productor Kafka del caso
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092,localhost:39092,localhost:49092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      acks: all                  # el líder espera a las réplicas en sincronía (ISR)
+      retries: 5
+      properties:
+        enable.idempotence: true         # sin duplicados por reintentos del productor
+        delivery.timeout.ms: 30000
+        request.timeout.ms: 10000
+        max.block.ms: 8000               # si Kafka está caído, el request HTTP no se cuelga
+        linger.ms: 5
+        spring.json.add.type.headers: false   # el consumidor usa su propio DTO (no depende de este paquete)
+
+app:
+  kafka:
+    topic-eventos: ${KAFKA_TOPIC_EVENTOS:tramites-eventos}
+    topic-auditoria: ${KAFKA_TOPIC_AUDITORIA:tramites-auditoria}
+
+logging:
+  level:
+    cl.duoc.barriodigital: INFO

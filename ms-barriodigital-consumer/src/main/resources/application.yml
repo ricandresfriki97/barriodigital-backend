@@ -1,0 +1,41 @@
+server:
+  port: ${SERVER_PORT:8085}
+
+spring:
+  application:
+    name: ms-barriodigital-consumer
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/barriodigital}
+    username: ${DB_USER:barriodigital}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092,localhost:39092,localhost:49092}
+
+app:
+  kafka:
+    topic-eventos: ${KAFKA_TOPIC_EVENTOS:tramites-eventos}
+    topic-auditoria: ${KAFKA_TOPIC_AUDITORIA:tramites-auditoria}
+    # Un consumer group por responsabilidad: cada uno recibe TODOS los mensajes de su tópico
+    # y reparte sus 3 particiones entre sus miembros (hilos/instancias).
+    group-eventos: ${KAFKA_GROUP_EVENTOS:barriodigital-reportes}
+    group-auditoria: ${KAFKA_GROUP_AUDITORIA:barriodigital-auditoria}
+    concurrency: 3            # 1 hilo consumidor por partición (3 particiones por tópico)
+    retry:
+      max-attempts: 3         # reintentos tras el primer fallo (backoff exponencial)
+      initial-interval-ms: 1000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+logging:
+  level:
+    cl.duoc.barriodigital: INFO
+    org.apache.kafka: WARN

@@ -1,0 +1,28 @@
+server:
+  port: ${SERVER_PORT:8086}
+
+spring:
+  application:
+    name: ms-barriodigital-rabbitadmin
+  rabbitmq:
+    addresses: ${RABBITMQ_ADDRESSES:localhost:5672}
+    username: ${RABBITMQ_USER:barrio}
+    password: ${RABBITMQ_PASSWORD}
+
+app:
+  rabbit:
+    # API HTTP de RabbitMQ Management (para listar y consultar el estado del clúster)
+    management-url: ${RABBITMQ_MANAGEMENT_URL:http://localhost:15672}
+    # Topología funcional del sistema: se puede consultar, pero no eliminar desde esta API (403)
+    protected-queues: q.cmd.email,q.cmd.sms,q.evt.tramite,q.cmd.email.dlq,q.cmd.sms.dlq,q.evt.tramite.dlq
+    protected-exchanges: cmd.direct,evt.topic,dlx.direct
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+logging:
+  level:
+    cl.duoc.barriodigital: INFO
